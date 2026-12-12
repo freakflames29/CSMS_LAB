@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Loader2,
@@ -167,52 +167,89 @@ export default function StationsPage({ selectedCpoId }: PageProps) {
     void loadAll(false);
   }, [loadAll]);
 
+  const chargersRef = useRef<ChargerWithDetails[]>([]);
+  chargersRef.current = chargers;
+
   // Live SSE updates for charger & connector status
   useSseEvent('charger_status', (evt) => {
     if (selectedCpoId !== null && evt.cpo_id !== selectedCpoId) return;
-    setChargers((prev) => {
-      const exists = prev.some((c) => c.charge_point_id === evt.charge_point_id);
-      if (!exists) {
-        void loadAll(true);
-        return prev;
-      }
-      return prev.map((c) =>
-        c.charge_point_id === evt.charge_point_id
+    const existing = chargersRef.current.find(
+      (c) => c.charge_point_id === evt.charge_point_id || c.id === evt.charger_id,
+    );
+
+    if (!existing) {
+      void loadAll(true);
+      return;
+    }
+
+    const becameAccepted =
+      existing.boot_status !== evt.boot_status && evt.boot_status === 'Accepted';
+
+    setChargers((prev) =>
+      prev.map((c) =>
+        c.charge_point_id === evt.charge_point_id || c.id === evt.charger_id
           ? {
               ...c,
+              ocpp_version: evt.ocpp_version,
               is_online: evt.is_online ? 1 : 0,
               last_heartbeat_at: evt.last_heartbeat_at,
               boot_status: evt.boot_status,
             }
           : c,
-      );
-    });
-    setStations((prev) =>
-      prev.map((s) => {
-        if (s.id !== evt.station_id) return s;
-        void loadAll(true);
-        return s;
-      }),
+      ),
     );
+
+    if (becameAccepted || existing.is_online !== (evt.is_online ? 1 : 0)) {
+      void loadAll(true);
+    }
   });
 
   useSseEvent('connector_status', (evt) => {
     if (selectedCpoId !== null && evt.cpo_id !== selectedCpoId) return;
+    const targetCharger = chargersRef.current.find(
+      (c) => c.id === evt.charger_id || c.charge_point_id === evt.charge_point_id,
+    );
+
+    if (!targetCharger) {
+      void loadAll(true);
+      return;
+    }
+
     setChargers((prev) =>
       prev.map((c) => {
         if (c.id !== evt.charger_id && c.charge_point_id !== evt.charge_point_id) return c;
-        const hasConn = c.connectors.some(
+        const matchIdx = c.connectors.findIndex(
           (conn) =>
-            conn.id === evt.connector_id || conn.connector_number === evt.connector_number,
+            conn.id === evt.connector_id ||
+            (conn.evse_id === evt.evse_id && conn.connector_number === evt.connector_number),
         );
-        if (!hasConn) {
-          void loadAll(true);
-          return c;
+
+        if (matchIdx === -1) {
+          const newConn: Connector = {
+            id: evt.connector_id,
+            charger_id: evt.charger_id,
+            evse_id: evt.evse_id,
+            connector_number: evt.connector_number,
+            connector_type: c.charger_type === 'DC_FAST' ? 'CCS2' : 'Type2',
+            max_power_kw: c.max_power_kw,
+            status: evt.status,
+            error_code: evt.error_code,
+            updated_at: evt.updated_at,
+          };
+          return {
+            ...c,
+            is_online: 1,
+            connectors: [...c.connectors, newConn].sort(
+              (a, b) => a.evse_id - b.evse_id || a.connector_number - b.connector_number,
+            ),
+          };
         }
+
         return {
           ...c,
-          connectors: c.connectors.map((conn) =>
-            conn.id === evt.connector_id || conn.connector_number === evt.connector_number
+          is_online: 1,
+          connectors: c.connectors.map((conn, idx) =>
+            idx === matchIdx
               ? {
                   ...conn,
                   status: evt.status,
@@ -768,7 +805,7 @@ export default function StationsPage({ selectedCpoId }: PageProps) {
                   id="cp-id"
                   required
                   className="font-mono"
-                  placeholder="WB-CP-211"
+                  placeholder="CP-001"
                   value={chargerForm.charge_point_id}
                   onChange={(e) =>
                     setChargerForm((p) => ({ ...p, charge_point_id: e.target.value }))
@@ -992,7 +1029,7 @@ export default function StationsPage({ selectedCpoId }: PageProps) {
               <Input
                 id="custom-idtag"
                 className="font-mono"
-                placeholder="Overrides dropdown if filled, e.g. USER_001"
+                placeholder="Overrides dropdown if filled, e.g. TAG-001"
                 value={customIdTag}
                 onChange={(e) => setCustomIdTag(e.target.value)}
               />

@@ -166,13 +166,17 @@ export class Ocpp201Adapter implements OcppAdapter {
       typeof payload.idToken === 'object' && payload.idToken !== null
         ? (payload.idToken as Record<string, unknown>)
         : {};
-    const token = typeof idTokenObj.idToken === 'string' ? idTokenObj.idToken : '';
-    const user = token ? userRepo.getByIdTag(token) : undefined;
-
-    let status: 'Accepted' | 'Blocked' | 'Invalid' = 'Invalid';
-    if (user) {
-      status = user.is_blocked === 1 ? 'Blocked' : 'Accepted';
+    const token =
+      typeof idTokenObj.idToken === 'string' ? idTokenObj.idToken.trim() : '';
+    if (!token) {
+      return {
+        idTokenInfo: { status: 'Invalid' },
+      };
     }
+
+    const user = userRepo.getByIdTag(token);
+    const status: 'Accepted' | 'Blocked' =
+      user && user.is_blocked === 1 ? 'Blocked' : 'Accepted';
 
     return {
       idTokenInfo: { status },
@@ -317,6 +321,8 @@ export class Ocpp201Adapter implements OcppAdapter {
           currentMeterKwh,
           powerKw: readings.powerKw,
           socPercent: readings.socPercent,
+          voltageV: readings.voltageV,
+          currentA: readings.currentA,
           timestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
         });
 

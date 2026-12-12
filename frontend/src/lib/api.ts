@@ -172,6 +172,22 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
+  triggerMeter: (chargePointId: string, connectorNumber?: number) =>
+    request<{ status: string; message?: string; response?: unknown }>(
+      `/api/chargers/${encodeURIComponent(chargePointId)}/trigger-meter`,
+      {
+        method: 'POST',
+        body: JSON.stringify(connectorNumber !== undefined ? { connectorNumber } : {}),
+      },
+    ),
+  setSampleInterval: (chargePointId: string, seconds: number) =>
+    request<{ status: string; message?: string; response?: unknown }>(
+      `/api/chargers/${encodeURIComponent(chargePointId)}/sample-interval`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ seconds }),
+      },
+    ),
 
   // Sessions & GST Invoices
   getSessions: (params?: { status?: SessionStatus; cpoId?: number | null }) =>

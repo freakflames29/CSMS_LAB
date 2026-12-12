@@ -472,7 +472,7 @@ export default function OverviewPage({ selectedCpoId }: PageProps) {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {overview.activeSessions.map((session) => {
-                const isAc = session.charger_type === 'AC' || session.soc_percent === null;
+                const hasSoc = session.soc_percent !== null && session.soc_percent !== undefined;
                 return (
                   <div
                     key={session.id}
@@ -527,7 +527,7 @@ export default function OverviewPage({ selectedCpoId }: PageProps) {
                       <div className="rounded bg-background/70 border px-2 py-1.5">
                         <span className="text-[10px] text-muted-foreground block">Energy / Power</span>
                         <span className="font-medium tabular-nums">
-                          {session.energy_kwh.toFixed(2)} kWh · {session.power_kw.toFixed(1)} kW
+                          {formatKwh(session.energy_kwh)} · {session.power_kw.toFixed(1)} kW
                         </span>
                       </div>
                       <div className="rounded bg-background/70 border px-2 py-1.5">
@@ -540,12 +540,14 @@ export default function OverviewPage({ selectedCpoId }: PageProps) {
 
                     <div className="flex items-center justify-between gap-3 text-xs">
                       <span className="text-muted-foreground shrink-0">Battery SoC</span>
-                      {isAc ? (
-                        <span className="text-muted-foreground font-mono text-[11px]">N/A (AC)</span>
+                      {!hasSoc ? (
+                        <span className="text-muted-foreground font-mono text-[11px]">
+                          {session.charger_type === 'AC' ? 'N/A (AC)' : 'Waiting for SoC'}
+                        </span>
                       ) : (
                         <div className="flex items-center gap-2 flex-1 max-w-xs">
                           <Progress value={session.soc_percent ?? 0} className="h-2" />
-                          <span className="font-mono font-medium tabular-nums w-9 text-right">
+                          <span className="font-mono font-medium tabular-nums w-12 text-right">
                             {session.soc_percent}%
                           </span>
                         </div>

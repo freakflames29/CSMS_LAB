@@ -14,6 +14,20 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
+        timeout: 0,
+        proxyTimeout: 0,
+      },
+      '/ocpi': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/api-docs': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/openapi.json': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
       },
       '/ocpp': {
         target: 'ws://localhost:8080',

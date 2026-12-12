@@ -12,9 +12,11 @@ import {
 import { eventBus } from '../events/eventBus.js';
 import {
   connectionRegistry,
+  sendMeterSampleInterval,
   sendRemoteStart,
   sendRemoteStop,
   sendSetDefaultTariff,
+  sendTriggerMeterValues,
 } from '../ocpp/gateway.js';
 import { OcppRpcError } from '../ocpp/types.js';
 import { buildGstInvoice } from '../services/billingService.js';
@@ -218,6 +220,8 @@ apiRouter.get('/events', (req, res) => {
   res.setHeader('Connection', 'keep-alive');
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
+  req.socket?.setNoDelay(true);
+  res.socket?.setNoDelay(true);
 
   res.write(`: connected ${new Date().toISOString()}\n\n`);
 
@@ -540,6 +544,72 @@ apiRouter.post('/chargers/:chargePointId/remote-stop', async (req, res) => {
     }
     const status = msg.includes('timeout') ? 504 : 400;
     res.status(status).json({ error: msg });
+  }
+});
+
+apiRouter.post('/chargers/:chargePointId/trigger-meter', async (req, res) => {
+  const chargePointId = req.params.chargePointId?.trim();
+  if (!chargePointId) {
+    res.status(400).json({ error: 'chargePointId is required' });
+    return;
+  }
+
+  if (!connectionRegistry.isConnected(chargePointId)) {
+    res.status(409).json({
+      error: `Charger "${chargePointId}" is offline (no active OCPP WebSocket connection)`,
+    });
+    return;
+  }
+
+  const rawConn = req.body?.connectorNumber;
+  const connectorNumber =
+    rawConn !== undefined && Number.isInteger(Number(rawConn)) && Number(rawConn) > 0
+      ? Number(rawConn)
+      : undefined;
+
+  try {
+    const response = await sendTriggerMeterValues(chargePointId, connectorNumber);
+    res.json({
+      status: String(response.status ?? 'Accepted'),
+      message: 'TriggerMessage(MeterValues) sent',
+      response,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'TriggerMessage failed';
+    res.status(msg.includes('timeout') ? 504 : 400).json({ error: msg });
+  }
+});
+
+apiRouter.post('/chargers/:chargePointId/sample-interval', async (req, res) => {
+  const chargePointId = req.params.chargePointId?.trim();
+  if (!chargePointId) {
+    res.status(400).json({ error: 'chargePointId is required' });
+    return;
+  }
+
+  if (!connectionRegistry.isConnected(chargePointId)) {
+    res.status(409).json({
+      error: `Charger "${chargePointId}" is offline (no active OCPP WebSocket connection)`,
+    });
+    return;
+  }
+
+  const seconds = Number(req.body?.seconds ?? 5);
+  if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600) {
+    res.status(400).json({ error: 'seconds must be between 1 and 3600' });
+    return;
+  }
+
+  try {
+    const response = await sendMeterSampleInterval(chargePointId, seconds);
+    res.json({
+      status: String(response.status ?? 'Accepted'),
+      message: `MeterValueSampleInterval updated to ${Math.round(seconds)}s`,
+      response,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Sample interval update failed';
+    res.status(msg.includes('timeout') ? 504 : 400).json({ error: msg });
   }
 });
 

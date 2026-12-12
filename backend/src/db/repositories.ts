@@ -513,6 +513,7 @@ export const chargerRepo = {
     model?: string;
     serial_number?: string;
     firmware_version?: string;
+    boot_status?: 'Accepted' | 'Pending' | 'Rejected';
   }): ChargerWithDetails {
     const existing = this.getByChargePointId(input.charge_point_id);
     if (existing) {
@@ -522,16 +523,22 @@ export const chargerRepo = {
         model: input.model,
         serial_number: input.serial_number,
         firmware_version: input.firmware_version,
-        boot_status: 'Accepted',
+        boot_status: input.boot_status ?? 'Accepted',
         is_online: 1,
         last_heartbeat_at: nowIso(),
       })!;
     }
 
     const tx = db.transaction(() => {
-      const defaultCpo = cpoRepo.getDefault();
+      let defaultCpo = cpoRepo.getDefault();
       if (!defaultCpo) {
-        throw new Error('Cannot auto-register charger: no CPO tenant exists in database');
+        defaultCpo = cpoRepo.create({
+          name: 'Connected OCPP Network',
+          code: 'LIVE-CPO',
+          gstin: '',
+          contact_email: '',
+          is_active: 1,
+        });
       }
       let defaultStation = stationRepo.getDefaultByCpo(defaultCpo.id);
       if (!defaultStation) {
@@ -539,24 +546,45 @@ export const chargerRepo = {
         defaultStation = allStations[0];
       }
       if (!defaultStation) {
-        throw new Error('Cannot auto-register charger: no Station exists in database');
+        defaultStation = stationRepo.create({
+          cpo_id: defaultCpo.id,
+          name: 'Socket-Connected Chargers',
+          address: 'Auto-registered via OCPP WebSocket',
+          city: '',
+          state: '',
+          latitude: 0,
+          longitude: 0,
+        });
       }
-      const defaultTariff = tariffRepo.getDefaultForCpo(defaultCpo.id);
+      let defaultTariff = tariffRepo.getDefaultForCpo(defaultCpo.id);
+      if (!defaultTariff) {
+        defaultTariff = tariffRepo.create({
+          cpo_id: defaultCpo.id,
+          name: 'Default Standard Tariff',
+          currency: 'INR',
+          base_rate_per_kwh: 12,
+          peak_rate_per_kwh: 12,
+          peak_start_hour: 18,
+          peak_end_hour: 22,
+          gst_percent: 18,
+          is_default: 1,
+        });
+      }
       const isDc = input.ocpp_version !== '1.6';
 
       return this.createWithConnectors({
         charge_point_id: input.charge_point_id,
         station_id: defaultStation.id,
         cpo_id: defaultCpo.id,
-        tariff_id: defaultTariff?.id ?? null,
+        tariff_id: defaultTariff.id,
         ocpp_version: input.ocpp_version,
         charger_type: isDc ? 'DC_FAST' : 'AC',
         max_power_kw: isDc ? 60.0 : 22.0,
-        vendor: input.vendor ?? 'Simulator',
+        vendor: input.vendor ?? 'Unknown Vendor',
         model: input.model ?? `OCPP-${input.ocpp_version}`,
         serial_number: input.serial_number ?? '',
         firmware_version: input.firmware_version ?? '',
-        boot_status: 'Accepted',
+        boot_status: input.boot_status ?? 'Accepted',
         is_online: 1,
         connectors: [
           {
@@ -862,6 +890,9 @@ export const sessionRepo = {
       energy_kwh: number;
       power_kw: number;
       soc_percent: number | null;
+      voltage_v?: number | null;
+      current_a?: number | null;
+      last_meter_at?: string | null;
       energy_cost: number;
       gst_amount: number;
       total_cost: number;
@@ -876,6 +907,9 @@ export const sessionRepo = {
            energy_kwh = ?,
            power_kw = ?,
            soc_percent = COALESCE(?, soc_percent),
+           voltage_v = COALESCE(?, voltage_v),
+           current_a = COALESCE(?, current_a),
+           last_meter_at = COALESCE(?, last_meter_at),
            energy_cost = ?,
            gst_amount = ?,
            total_cost = ?,
@@ -888,6 +922,9 @@ export const sessionRepo = {
       input.energy_kwh,
       input.power_kw,
       input.soc_percent,
+      input.voltage_v ?? null,
+      input.current_a ?? null,
+      input.last_meter_at ?? null,
       input.energy_cost,
       input.gst_amount,
       input.total_cost,

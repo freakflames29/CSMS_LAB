@@ -84,6 +84,8 @@ export interface NormalizedMeterReadings {
   energyKwh?: number;
   powerKw?: number;
   socPercent?: number;
+  voltageV?: number;
+  currentA?: number;
 }
 
 export interface OcppAdapter {

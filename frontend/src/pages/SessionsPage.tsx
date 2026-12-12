@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
-import { formatDateTime, formatDuration, formatINR, formatKwh } from '@/lib/utils';
+import { formatDateTime, formatDuration, formatINR, formatKwh, formatTimeOnly } from '@/lib/utils';
 import { useSseEvent } from '@/hooks/useSse';
 import type { ChargingSessionWithDetails, PageProps } from '@/types';
 import { GstInvoiceModal } from '@/components/GstInvoiceModal';
@@ -49,6 +49,7 @@ export default function SessionsPage({ selectedCpoId }: PageProps) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [stoppingId, setStoppingId] = useState<number | null>(null);
+  const [pollingMeterId, setPollingMeterId] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
 
   // History filters
@@ -133,6 +134,18 @@ export default function SessionsPage({ selectedCpoId }: PageProps) {
       toast.error(err instanceof Error ? err.message : 'Remote stop failed');
     } finally {
       setStoppingId(null);
+    }
+  };
+
+  const handleFetchMeter = async (session: ChargingSessionWithDetails) => {
+    setPollingMeterId(session.id);
+    try {
+      const res = await api.triggerMeter(session.charge_point_id, session.connector_number);
+      toast.success(`TriggerMessage(MeterValues) -> ${res.status} on ${session.charge_point_id}`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to request MeterValues');
+    } finally {
+      setPollingMeterId(null);
     }
   };
 
@@ -227,7 +240,7 @@ export default function SessionsPage({ selectedCpoId }: PageProps) {
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {activeSessions.map((session) => {
-                const isAc = session.charger_type === 'AC' || session.soc_percent === null;
+                const hasSoc = session.soc_percent !== null && session.soc_percent !== undefined;
                 return (
                   <Card key={session.id} className="border-blue-500/30">
                     <CardHeader className="pb-3">
@@ -250,19 +263,35 @@ export default function SessionsPage({ selectedCpoId }: PageProps) {
                             {session.connector_number} ({session.connector_type})
                           </CardDescription>
                         </div>
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          disabled={stoppingId === session.id}
-                          onClick={() => void handleRemoteStop(session)}
-                        >
-                          {stoppingId === session.id ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Square className="h-3.5 w-3.5" />
-                          )}
-                          Remote Stop
-                        </Button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={pollingMeterId === session.id}
+                            onClick={() => void handleFetchMeter(session)}
+                            title="Send OCPP TriggerMessage(MeterValues) to pull live telemetry now"
+                          >
+                            {pollingMeterId === session.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <RefreshCw className="h-3.5 w-3.5" />
+                            )}
+                            Fetch Meter
+                          </Button>
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            disabled={stoppingId === session.id}
+                            onClick={() => void handleRemoteStop(session)}
+                          >
+                            {stoppingId === session.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Square className="h-3.5 w-3.5" />
+                            )}
+                            Remote Stop
+                          </Button>
+                        </div>
                       </div>
                     </CardHeader>
 
@@ -299,7 +328,9 @@ export default function SessionsPage({ selectedCpoId }: PageProps) {
                             {formatKwh(session.energy_kwh)}
                           </p>
                           <p className="text-[10px] text-muted-foreground tabular-nums">
-                            {session.power_kw.toFixed(2)} kW live
+                            {session.power_kw.toFixed(2)} kW
+                            {session.voltage_v !== null ? ` · ${session.voltage_v} V` : ''}
+                            {session.current_a !== null ? ` · ${session.current_a} A` : ''}
                           </p>
                         </div>
 
@@ -314,15 +345,15 @@ export default function SessionsPage({ selectedCpoId }: PageProps) {
                         </div>
                       </div>
 
-                      {/* SoC & Tariff Row */}
+                      {/* SoC, Meter Sync & Tariff Row */}
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-md border px-3 py-2.5 bg-muted/10 text-xs">
                         <div className="flex items-center gap-3 flex-1">
                           <span className="text-muted-foreground shrink-0 font-medium">
                             Battery SoC:
                           </span>
-                          {isAc ? (
+                          {!hasSoc ? (
                             <Badge variant="secondary" className="font-mono text-[11px]">
-                              N/A (AC)
+                              {session.charger_type === 'AC' ? 'Waiting / N/A (AC)' : 'Waiting for SoC'}
                             </Badge>
                           ) : (
                             <div className="flex items-center gap-2 flex-1 max-w-xs">
@@ -334,7 +365,15 @@ export default function SessionsPage({ selectedCpoId }: PageProps) {
                           )}
                         </div>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <Badge
+                            variant={session.last_meter_at ? 'outline' : 'warning'}
+                            className="font-mono text-[10px]"
+                          >
+                            {session.last_meter_at
+                              ? `Meter sync ${formatTimeOnly(session.last_meter_at)}`
+                              : 'Awaiting first MeterValues'}
+                          </Badge>
                           <span className="text-muted-foreground">
                             Rate: {formatINR(session.applied_rate_per_kwh)}/kWh
                           </span>

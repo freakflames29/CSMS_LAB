@@ -128,6 +128,9 @@ export interface ChargingSession {
   energy_kwh: number;
   power_kw: number;
   soc_percent: number | null;
+  voltage_v: number | null;
+  current_a: number | null;
+  last_meter_at: string | null;
   energy_cost: number;
   gst_amount: number;
   total_cost: number;

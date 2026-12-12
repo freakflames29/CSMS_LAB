@@ -50,6 +50,12 @@ function CsmsShell() {
 
   // Global live SSE toast notifications
   useSseEvent('charger_status', (evt) => {
+    setTenants((prev) => {
+      if (!prev.some((t) => t.id === evt.cpo_id)) {
+        void loadTenants();
+      }
+      return prev;
+    });
     if (selectedCpoId !== null && evt.cpo_id !== selectedCpoId) return;
     if (evt.is_online) {
       toast.success(`Charger ${evt.charge_point_id} online (OCPP ${evt.ocpp_version})`);

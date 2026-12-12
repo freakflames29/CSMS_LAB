@@ -146,7 +146,7 @@ export class Ocpp16Adapter implements OcppAdapter {
         error_code: errorCode,
       });
       emitConnectorStatus(charger, connector);
-    } else if (status === 'Faulted' || status === 'Unavailable') {
+    } else {
       const updatedConnectors = connectorRepo.markAllStatusForCharger(
         charger.id,
         status,
@@ -161,13 +161,16 @@ export class Ocpp16Adapter implements OcppAdapter {
   }
 
   private handleAuthorize(payload: Record<string, unknown>): Record<string, unknown> {
-    const idTag = typeof payload.idTag === 'string' ? payload.idTag : '';
-    const user = idTag ? userRepo.getByIdTag(idTag) : undefined;
-
-    let status: 'Accepted' | 'Blocked' | 'Invalid' = 'Invalid';
-    if (user) {
-      status = user.is_blocked === 1 ? 'Blocked' : 'Accepted';
+    const idTag = typeof payload.idTag === 'string' ? payload.idTag.trim() : '';
+    if (!idTag) {
+      return {
+        idTagInfo: { status: 'Invalid' },
+      };
     }
+
+    const user = userRepo.getByIdTag(idTag);
+    const status: 'Accepted' | 'Blocked' =
+      user && user.is_blocked === 1 ? 'Blocked' : 'Accepted';
 
     return {
       idTagInfo: { status },
@@ -270,6 +273,8 @@ export class Ocpp16Adapter implements OcppAdapter {
         currentMeterKwh,
         powerKw: readings.powerKw,
         socPercent: readings.socPercent,
+        voltageV: readings.voltageV,
+        currentA: readings.currentA,
         timestamp: Number.isNaN(ts.getTime()) ? new Date() : ts,
       });
 

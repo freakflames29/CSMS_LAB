@@ -102,6 +102,10 @@ export function extractMeterReadings(
       result.powerKw = normalizePowerToKw(numericVal, unit, multiplier);
     } else if (measurand === 'SoC') {
       result.socPercent = normalizeSoc(numericVal);
+    } else if (measurand === 'Voltage') {
+      result.voltageV = Math.round(numericVal * 100) / 100;
+    } else if (measurand === 'Current.Import') {
+      result.currentA = Math.round(numericVal * 100) / 100;
     }
   }
 
@@ -287,6 +291,51 @@ export async function sendSetDefaultTariff(
     );
   }
   return adapter.sendSetDefaultTariff(chargePointId, tariff);
+}
+
+export async function sendTriggerMeterValues(
+  chargePointId: string,
+  connectorId?: number
+): Promise<Record<string, unknown>> {
+  const conn = connectionRegistry.get(chargePointId);
+  if (!conn) {
+    throw new Error(`Charger ${chargePointId} is not connected`);
+  }
+  if (conn.protocolVersion === '1.6') {
+    return connectionRegistry.sendCall(chargePointId, 'TriggerMessage', {
+      requestedMessage: 'MeterValues',
+      ...(connectorId !== undefined ? { connectorId } : {}),
+    });
+  }
+  return connectionRegistry.sendCall(chargePointId, 'TriggerMessage', {
+    requestedMessage: 'MeterValues',
+    ...(connectorId !== undefined ? { evse: { id: 1, connectorId } } : {}),
+  });
+}
+
+export async function sendMeterSampleInterval(
+  chargePointId: string,
+  intervalSeconds: number
+): Promise<Record<string, unknown>> {
+  const conn = connectionRegistry.get(chargePointId);
+  if (!conn) {
+    throw new Error(`Charger ${chargePointId} is not connected`);
+  }
+  if (conn.protocolVersion === '1.6') {
+    return connectionRegistry.sendCall(chargePointId, 'ChangeConfiguration', {
+      key: 'MeterValueSampleInterval',
+      value: String(Math.max(1, Math.round(intervalSeconds))),
+    });
+  }
+  return connectionRegistry.sendCall(chargePointId, 'SetVariables', {
+    setVariableData: [
+      {
+        attributeValue: String(Math.max(1, Math.round(intervalSeconds))),
+        component: { name: 'SampledDataCtrlr' },
+        variable: { name: 'TxUpdatedInterval' },
+      },
+    ],
+  });
 }
 
 const autoStopInFlight = new Set<number>();

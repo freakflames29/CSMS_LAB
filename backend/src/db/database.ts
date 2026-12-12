@@ -26,6 +26,22 @@ export function initDatabase(): Database.Database {
   if (!initialized) {
     const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
     db.exec(schemaSql);
+
+    // Safe additive column migrations for existing local SQLite databases
+    const cols = db
+      .prepare('PRAGMA table_info(charging_sessions)')
+      .all() as Array<{ name: string }>;
+    const existingNames = new Set(cols.map((c) => c.name));
+    if (!existingNames.has('voltage_v')) {
+      db.exec('ALTER TABLE charging_sessions ADD COLUMN voltage_v REAL;');
+    }
+    if (!existingNames.has('current_a')) {
+      db.exec('ALTER TABLE charging_sessions ADD COLUMN current_a REAL;');
+    }
+    if (!existingNames.has('last_meter_at')) {
+      db.exec('ALTER TABLE charging_sessions ADD COLUMN last_meter_at TEXT;');
+    }
+
     initialized = true;
   }
 

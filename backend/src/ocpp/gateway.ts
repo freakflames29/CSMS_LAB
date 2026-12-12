@@ -1,15 +1,17 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
-import { chargerRepo } from '../db/repositories.js';
+import { chargerRepo, sessionRepo } from '../db/repositories.js';
 import type { OcppVersion } from '../types.js';
 import {
   emitChargerStatus,
   getAdapter,
   sendCostUpdated,
+  sendMeterSampleInterval,
   sendRemoteStart,
   sendRemoteStop,
   sendSetDefaultTariff,
+  sendTriggerMeterValues,
 } from './adapters/base.js';
 import './adapters/ocpp16.js';
 import './adapters/ocpp201.js';
@@ -20,15 +22,23 @@ import { OcppRpcError, type ChargePointConnection } from './types.js';
 export {
   connectionRegistry,
   sendCostUpdated,
+  sendMeterSampleInterval,
   sendRemoteStart,
   sendRemoteStop,
   sendSetDefaultTariff,
+  sendTriggerMeterValues,
 };
 
 const SUPPORTED_PROTOCOLS = ['ocpp2.1', 'ocpp2.0.1', 'ocpp1.6'] as const;
 type SupportedSubprotocol = (typeof SUPPORTED_PROTOCOLS)[number];
 
 const HEARTBEAT_INTERVAL_MS = 30_000;
+const AUTO_METER_POLL_MS = 4_000;
+const STALE_METER_THRESHOLD_MS = 4_500;
+
+const triggerUnsupported = new Set<string>();
+const meterPollInFlight = new Set<string>();
+const sampleIntervalConfigured = new Set<string>();
 
 function subprotocolToVersion(subprotocol: string): OcppVersion | undefined {
   switch (subprotocol) {
@@ -81,6 +91,35 @@ function asRecord(value: unknown): Record<string, unknown> {
     return value as Record<string, unknown>;
   }
   return {};
+}
+
+/**
+ * Requests an immediate MeterValues frame from an active charger if TriggerMessage
+ * is supported and no poll is currently in flight.
+ */
+function requestLiveMeterValues(chargePointId: string, connectorNumber?: number): void {
+  if (!connectionRegistry.isConnected(chargePointId)) return;
+  if (triggerUnsupported.has(chargePointId) || meterPollInFlight.has(chargePointId)) return;
+
+  meterPollInFlight.add(chargePointId);
+  void sendTriggerMeterValues(chargePointId, connectorNumber)
+    .then((res) => {
+      const status = typeof res.status === 'string' ? res.status : '';
+      if (status === 'Rejected' || status === 'NotImplemented') {
+        triggerUnsupported.add(chargePointId);
+      }
+    })
+    .catch((err) => {
+      if (
+        err instanceof OcppRpcError &&
+        (err.code === 'NotImplemented' || err.code === 'NotSupported')
+      ) {
+        triggerUnsupported.add(chargePointId);
+      }
+    })
+    .finally(() => {
+      meterPollInFlight.delete(chargePointId);
+    });
 }
 
 async function handleIncomingFrame(
@@ -152,6 +191,31 @@ async function handleIncomingFrame(
 
       if (conn.ws.readyState === WebSocket.OPEN) {
         connectionRegistry.sendFrame(conn, [3, messageId, responsePayload], action);
+      }
+
+      if (
+        action === 'BootNotification' &&
+        !sampleIntervalConfigured.has(conn.chargePointId)
+      ) {
+        sampleIntervalConfigured.add(conn.chargePointId);
+        setTimeout(() => {
+          if (!connectionRegistry.isConnected(conn.chargePointId)) return;
+          void sendMeterSampleInterval(conn.chargePointId, 5).catch(() => {
+            // Charger may not support remote configuration; auto-poll fallback handles live updates
+          });
+        }, 500).unref();
+      }
+
+      if (
+        (action === 'StartTransaction' ||
+          (action === 'TransactionEvent' && payload.eventType === 'Started')) &&
+        !triggerUnsupported.has(conn.chargePointId)
+      ) {
+        const connectorNum =
+          typeof payload.connectorId === 'number' ? payload.connectorId : undefined;
+        setTimeout(() => {
+          requestLiveMeterValues(conn.chargePointId, connectorNum);
+        }, 1500).unref();
       }
     } catch (err) {
       const rpcErr =
@@ -356,6 +420,10 @@ export function setupOcppGateway(server: HttpServer): WebSocketServer {
         return;
       }
 
+      triggerUnsupported.delete(chargePointId);
+      sampleIntervalConfigured.delete(chargePointId);
+      meterPollInFlight.delete(chargePointId);
+
       const conn = connectionRegistry.register(
         chargePointId,
         protocolVersion,
@@ -372,6 +440,13 @@ export function setupOcppGateway(server: HttpServer): WebSocketServer {
         if (updated) {
           emitChargerStatus(updated);
         }
+      } else {
+        const registered = chargerRepo.autoRegisterCharger({
+          charge_point_id: chargePointId,
+          ocpp_version: protocolVersion,
+          boot_status: 'Pending',
+        });
+        emitChargerStatus(registered);
       }
 
       ws.on('pong', () => {
@@ -433,7 +508,30 @@ export function setupOcppGateway(server: HttpServer): WebSocketServer {
   }, HEARTBEAT_INTERVAL_MS);
   pingInterval.unref();
 
-  const cleanup = () => clearInterval(pingInterval);
+  const meterPollInterval = setInterval(() => {
+    const activeSessions = sessionRepo.listAll({ status: 'ACTIVE' });
+    const nowMs = Date.now();
+
+    for (const session of activeSessions) {
+      const cpId = session.charge_point_id;
+      if (!connectionRegistry.isConnected(cpId)) continue;
+      if (triggerUnsupported.has(cpId) || meterPollInFlight.has(cpId)) continue;
+
+      const lastRefStr = session.last_meter_at ?? session.started_at;
+      const lastRefMs = new Date(lastRefStr).getTime();
+      if (Number.isFinite(lastRefMs) && nowMs - lastRefMs < STALE_METER_THRESHOLD_MS) {
+        continue;
+      }
+
+      requestLiveMeterValues(cpId, session.connector_number);
+    }
+  }, AUTO_METER_POLL_MS);
+  meterPollInterval.unref();
+
+  const cleanup = () => {
+    clearInterval(pingInterval);
+    clearInterval(meterPollInterval);
+  };
   wss.on('close', cleanup);
   server.on('close', cleanup);
 

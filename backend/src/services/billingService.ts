@@ -94,6 +94,8 @@ export function processMeterUpdate(input: {
   currentMeterKwh: number;
   powerKw?: number;
   socPercent?: number | null;
+  voltageV?: number | null;
+  currentA?: number | null;
   timestamp?: Date;
 }): ChargingSessionWithDetails | undefined {
   const tx = db.transaction(() => {
@@ -112,18 +114,22 @@ export function processMeterUpdate(input: {
     const newEnergyCost = round2(session.energy_cost + deltaEnergyCost);
     const newGstAmount = round2(newEnergyCost * (tariff.gst_percent / 100));
     const newTotalCost = round2(newEnergyCost + newGstAmount);
+    const meterIso = (input.timestamp ?? new Date()).toISOString();
 
     return sessionRepo.updateMeterAndBilling(session.id, {
       last_meter_kwh: round4(effectiveMeterKwh),
       energy_kwh: newEnergyKwh,
       power_kw: input.powerKw !== undefined ? round2(Math.max(0, input.powerKw)) : session.power_kw,
       soc_percent: input.socPercent !== undefined ? input.socPercent : session.soc_percent,
+      voltage_v: input.voltageV !== undefined ? (input.voltageV === null ? null : round2(input.voltageV)) : session.voltage_v,
+      current_a: input.currentA !== undefined ? (input.currentA === null ? null : round2(input.currentA)) : session.current_a,
+      last_meter_at: meterIso,
       energy_cost: newEnergyCost,
       gst_amount: newGstAmount,
       total_cost: newTotalCost,
       applied_rate_per_kwh: ratePerKwh,
       is_peak_applied: isPeak ? 1 : 0,
-      updated_at: (input.timestamp ?? new Date()).toISOString(),
+      updated_at: meterIso,
     });
   });
 

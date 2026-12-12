@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Building2,
+  ExternalLink,
   LayoutDashboard,
   Menu,
   Moon,
@@ -183,6 +185,18 @@ export function Layout({
             {tenants.length} CPO tenant{tenants.length === 1 ? '' : 's'} active
           </p>
         </div>
+        <a
+          href="/api-docs"
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center justify-between rounded-md border bg-background px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+        >
+          <span className="inline-flex items-center gap-2">
+            <BookOpen className="h-3.5 w-3.5 text-primary" />
+            Swagger API &amp; OCPI Docs
+          </span>
+          <ExternalLink className="h-3 w-3 opacity-70" />
+        </a>
       </div>
     </div>
   );
